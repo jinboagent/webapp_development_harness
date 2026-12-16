@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+#
+# webdev-harness pre-commit template — copy this file into <repo>/.githooks/pre-commit
+# and switch it on once per clone:
+#
+#     git config core.hooksPath .githooks
+#
+# Runs the web guardrail auditor before anything is committed (rules: webdev-harness/CHECKLIST.md).
+#
+#   critical finding  -> the commit is refused
+#   warning           -> printed; fix it or write down why it does not apply
+#   harness not found -> said so, commit allowed (another machine without the harness folder)
+#   no Python found   -> the same: the auditor needs Python
+#
+# The auditor reads text only: it never imports or runs anything in this repository.
+# It only sees files that are staged, so `git add` first — which a commit does anyway.
+# Its last check reads the e-mail of the last commit, so its output can name that address:
+# the output is meant for the person committing, not for a shared log.
+
+set -u
+root="$(git rev-parse --show-toplevel)"
+
+# Where the harness lives: next to the repo (the usual layout), one level up, or $WEBDEV_HARNESS.
+audit=""
+for candidate in "$root/../webdev-harness/audit.py" "$root/../../webdev-harness/audit.py" "${WEBDEV_HARNESS:-/nonexistent}/audit.py"; do
+  if [ -f "$candidate" ]; then
+    audit="$candidate"
+    break
+  fi
+done
+
+if [ -z "$audit" ]; then
+  echo "pre-commit: webdev-harness/audit.py was not found (../webdev-harness, ../../webdev-harness or \$WEBDEV_HARNESS) - the guardrail audit was SKIPPED" >&2
+  exit 0
+fi
+
+# whichever Python this machine offers: "python" or "py" on Windows, "python3" elsewhere
+runner=""
+for candidate in python python3; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    runner="$candidate"
+    break
+  fi
+done
+if [ -z "$runner" ] && command -v py >/dev/null 2>&1; then
+  runner="py -3"
+fi
+if [ -z "$runner" ]; then
+  echo "pre-commit: no Python was found (python, python3, py) - the guardrail audit was SKIPPED" >&2
+  exit 0
+fi
+
+PYTHONIOENCODING=utf-8 $runner "$audit" "$root"
+code=$?
+
+case "$code" in
+  0 | 1) exit 0 ;;
+  2)
+    echo "" >&2
+    echo "pre-commit: commit REFUSED - the auditor found a critical problem (see webdev-harness/CHECKLIST.md)." >&2
+    echo "             fix it and stage the fix; to commit anyway, say so on purpose: git commit --no-verify" >&2
+    exit 1
+    ;;
+  *)
+    echo "" >&2
+    echo "pre-commit: the auditor itself could not run (exit $code) - treat this as not audited." >&2
+    echo "             it needs Python on the PATH (on Windows a \"python\" that only opens the Store does not count)." >&2
+    exit 1
+    ;;
+esac

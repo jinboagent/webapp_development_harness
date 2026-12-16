@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+
+# the real registry stays local-only: it names where secrets live and when they leaked
+secrets-registry.json
