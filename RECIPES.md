@@ -48,8 +48,8 @@ export async function rateLimit(identity: string, max: number, windowMs: number)
 ("shown only once");浏览器同时种 bearer cookie(httpOnly + SameSite + 生产 secure)。
 提交时自带但未注册的钥匙要 `INSERT OR IGNORE` 落库——**坑(11-21 实战)**:不落库则
 accepted_words 永远是 0,晋升阶梯对这类用户静默失效。
-**12-16 补充**:这条登记也意味着"投稿接口每钥匙 10 次/小时"的限速可以用换钥匙无限绕开,
-还会顺带拿到读门资格。给这类端点再加一道按 IP 的总量限制(前提是配方 3 做对了)。
+**12-16 补充(12-20 已修)**:这条登记也意味着"投稿接口每钥匙 10 次/小时"的限速可以用换钥匙无限绕开,
+还会顺带拿到读门资格。**修复:每条按钥匙的限速之下都加一条按地址的下限**(words 投稿 20/h、seeds 60/h、读门 600/min,env 可调),并在**铸钥匙之前**检查——回归测试在 tests/api/ip-floors.test.ts。外部评审 2026-12-20 发现 1+2;前提配方 3 做对了才行(12-20 同时修了 voterFingerprint 的 VERCEL 自动探测)。
 
 ## 5. 钥匙化读接口(readGate)
 
