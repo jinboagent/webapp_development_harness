@@ -93,7 +93,7 @@ CLEAN = {
         "Developer plan: 2.5B rows read per calendar month. At 100% every read fails with BLOCKED; overages are opt-in. "
         "Recovery: enable overages or upgrade in the dashboard, then redeploy if a deploy failed during the outage.\n"
     ),
-    "README.md": "# fixture\n",
+    "README.md": "# fixture\n\nRate limits are counted in the database; the outer gate is a Vercel Firewall edge rate limit on /api/* (added 2026-12-20).\n",
 }
 
 CLEAN_REGISTRY = [
@@ -124,6 +124,8 @@ DEFECTS = {
     "R12": ({"src/lib/fetch-page.ts": "export async function fetchPage(body: { url: string }) {\n  const res = await fetch(body.url);\n  return res.text();\n}\n"}, [], [("R12", "INFO")]),
     "R13": ({"src/lib/ratelimit.ts": RATELIMIT.replace("return false; // fail-closed: a limiter that fails open is not a limiter", "return true;")}, [], [("R13", "CRITICAL")]),
     "R14": ({}, [], [("R14", "INFO")]),  # committed with a real-looking mailbox
+    # bare README: the limiter is there (CLEAN's ratelimit.ts) but no document names the edge gate
+    "R24": ({"README.md": "# fixture\n"}, [], [("R24", "WARN")]),
     "R15": ({"src/app/page.tsx": 'import { qAll } from "@/lib/db";\n\nexport const dynamic = "force-dynamic";\n\nexport default async function Page() {\n  const rows = await qAll("SELECT slug FROM words");\n  return <ul>{rows.map((r) => <li key={String(r.slug)}>{String(r.slug)}</li>)}</ul>;\n}\n'}, [], [("R15", "WARN")]),
     "R16": ({"src/lib/db.ts": CLEAN["src/lib/db.ts"].replace(
         '  await db.execute("CREATE TABLE IF NOT EXISTS words (id INTEGER PRIMARY KEY, slug TEXT UNIQUE NOT NULL, status TEXT NOT NULL)");\n',

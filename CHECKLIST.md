@@ -197,6 +197,14 @@ runbook; the fix deploys even during the outage.
 - [R21] **(info)** routes are rendered at build time from the database → a
   database outage also blocks deploys; the runbook must include "redeploy
   after unblocking".
+- [R24] **(warning)** rate limits are counted inside the app but no document
+  pins the outer gate down **with a date** (a Vercel Firewall edge rate
+  limit) — floods pay a function invocation + database writes **before**
+  the refusal, and an undated platform note ("not yet enabled") gets
+  "corrected" by the next reader (12-20: the README said the firewall was
+  off while it had been live for hours). Add the rule; keep its reason and
+  date in the rule's own description and in a dated README line
+  (recipe 27).
 - Human (yes/no):
   - Does every metered quota have 50% / 80% alerts, proven to reach a human?
   - For every vendor: metering unit, monthly quota, reset date, behaviour at
@@ -267,7 +275,7 @@ without anyone reading it.
 
 Critical (R1 / R2 / R3 / R6 / R9 / R10-eval / R13 / R23) = must be zero
 before launch;
-Warnings (R5 / R7 / R8 / R10-innerHTML / R15 / R16 / R17 / R20 / R22) = fix
+Warnings (R5 / R7 / R8 / R10-innerHTML / R15 / R16 / R17 / R20 / R22 / R24) = fix
 or write down why they do not apply;
 Info (R4 / R11 / R12 / R14 / R18 / R19 / R21, plus the dynamic-page notes of
 R16 and R17) = schedule them; the human items are answered one by one.

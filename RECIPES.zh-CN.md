@@ -1,6 +1,6 @@
 # 模块配方(附已知坑)
 
-26 个配方,按"新项目搭建顺序"排列;18–25 来自 2026-12-16 的读额度事故,26 来自分享栏(12-20)。代码片段为
+27 个配方,按"新项目搭建顺序"排列;18–25 来自 2026-12-16 的读额度事故,26 来自分享栏,27 来自游戏站的边缘闸门(12-20)。代码片段为
 TypeScript/Next.js App Router 语境,活参考实现指向 `ai-neologism/src/lib/*`。每条末尾列出实战中踩过的坑。
 **凡标了"12-16 修订"的地方,旧版配方给过相反或有害的建议。**
 
@@ -278,6 +278,7 @@ FROM words WHERE status = 'published' AND language = ? GROUP BY letter
 
 **坑 ①**:额度按自然月还是按账单日重置、超额是自动扣费还是封库——各家不同,**不知道就是事故的一部分**。
 **坑 ②**:暴露面表要包括**页面**。12-16 的数据是从 `/index` 页面整库拿走的,接口那边一直是 0。
+**坑 ③**(12-20):轮询 `vercel ls` 盯构建状态——部署一完成表格行就移位;跟**部署 URL**,别跟行号(连着三趟都读错行)。**坑 ④**(12-20):Turso 的 SQL-over-HTTP 接口要 **https://**,不是驱动用的 `libsql://` 连接串——把 `libsql://` 喂给 urllib/curl 报的是 "unknown url type",不是鉴权错误。
 
 ## 21. 谁在访问我的站(12-16 新增)
 
@@ -417,3 +418,14 @@ intent 没有官方文档——当它可有可无、排在最后);未登录的 F
 缓存,而带参数的路由只写 `revalidate` 没有 `generateStaticParams` 是不生效的,
 配方 15 一家);测试里重建实验室副本时要剥掉的**恰好是注入的那一个换行**——
 实验室文件是 `\r\n` 而注入内容是 `\n`(12-20,来回修了两趟才对)。
+
+## 27. 边缘限速:洪水在门口就死掉(12-20 新增)
+
+数据库限速器计数在**应用内**:每个洪水请求在被拒**之前**先烧一次函数调用加两次计数写——攻击者分文不花,额度却在烧(12-16 事故的形状)。Vercel 防火墙可以在边缘限速,请求死在碰到任何代码和数据库之前。参考实现:`ai-neologism`(规则 `api-rate-limit-floor`,/api/ 300 次/60 秒)和 `neologos-ludens`(同规则 100 次/60 秒 + 托管 AI Bots 拒绝)。
+
+1. **分层。** 边缘规则是**洪水地板,不是策略本体**:限额要宽于应用层每一条配额(应用里按游客/路由的细限速仍是权威),又低于任何持续攻击;共用出口 IP 的人(学校、公司 NAT)共享这份额度,要留余量。
+2. **CLI 流程**(不用重新部署,秒级生效,可撤销):`vercel firewall rules update <名字> --action rate_limit --rate-limit-requests 100 --rate-limit-window 60 --rate-limit-keys ip` → 草稿 → `vercel firewall diff` → `vercel firewall publish -y`(`firewall discard` 撤销草稿)。
+3. **把规则的来历写进它自己的 `--description`**——哪次评审第几条、哪一天。平台侧规则对 git 不可见;没有描述,理由就无处安放,README 里没有带日期的一句,下一个读的人就会把它"改掉"(12-20:README 说闸门没开,实际上线了好几个小时 → R24)。
+4. **robots.txt 是请求,防火墙是执行。** 托管 `ai-bots` 规则用 `vercel firewall rules update ai-bots --action deny` 切换——站点条款已经叫 AI 训练爬虫别来时,就该打开。
+
+**坑 ①**:`vercel firewall rules update` 只带限速参数时静默回答 "No changes detected",什么都不改——必须显式带上 `--action rate_limit`(12-20 白跑两趟)。**坑 ②**:轮询 `vercel ls` 要跟部署 URL,表格行会移位,跟行号读到的是旧行。

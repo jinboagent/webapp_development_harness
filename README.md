@@ -17,6 +17,7 @@ rule in this framework comes from a real incident, not from a theory list:
 |---|---|
 | **2026-12-16 Turso read quota burned through**: 2.5B rows in 16 days, database blocked, every word page 500. Three "tiny everywhere" causes: a full scan on cold start × an uncached expensive page × an uncapped API page number, unnoticed for 16 days | the **cost & caching layer** (R15–R17), the read-cost guard test (recipe 18), the runbook (recipe 20), the crawler policy (recipe 22) |
 | **2026-12-20 route collision**: `/` served the whole 5.7 MB dictionary page for four days because `app/page.tsx` and `app/index/page.tsx` prerender to the same build-output file | **R23** (critical), recipe 15 pitfall ⑤ |
+| **2026-12-20 the stale platform note**: the README said the edge firewall was off while the rule had been live for hours (a parallel session had added it) — platform-side config is invisible to the repo | **R24** + recipe 27: the edge rate limit under the DB limiter |
 | **2026-12-18 the 36× spike "from Google LLC"**: a scraper renting Google Cloud VMs inside the one ASN we dare not block | recipe 22 pitfall ④: an ASN is not an identity |
 | **2026-11-26 Vercel 402 outage**: account-level quota, every deployment stopped | the vendor quota table in the runbook template (recipe 20) |
 | **2026-11-29 word pages 500**: 4,775 rows with empty verification JSON | "every security/data behaviour must be asserted by a test" (layer ⑧) |
@@ -29,7 +30,7 @@ not.**
 
 ## 2. What it is
 
-Nine layers, 23 machine rules (`R1–R23`, one-to-one with the auditor) plus
+Nine layers, 24 machine rules (`R1–R24`, one-to-one with the auditor) plus
 yes/no human items per layer:
 
 | Layer | Covers | Representative rules |
@@ -82,8 +83,8 @@ route-collision rule R23 fires on the pre-fix commit of the 12-20 incident.
 
 ## 4. What it buys you
 
-1. **22+ known mistake classes caught in seconds** — each sourced from a real
-   incident; 22 "deliberately broken mini-repositories" prove every rule
+1. **24+ known mistake classes caught in seconds** — each sourced from a real
+   incident; 24 "deliberately broken mini-repositories" prove every rule
    actually fires (`selftest.py`, exit 0 or it does not count).
 2. **Cost regression**: any full table scan on a public read path fails the
    build — "database reads" become asserted behaviour instead of an
@@ -123,9 +124,9 @@ route-collision rule R23 fires on the pre-fix commit of the 12-20 incident.
 
 | File | Purpose |
 |---|---|
-| `CHECKLIST.md` | the nine-layer rulebook (R1–R23 defined here, per-layer human items) |
+| `CHECKLIST.md` | the nine-layer rulebook (R1–R24 defined here, per-layer human items) |
 | `CHECKLIST.zh-CN.md` | the same checklist in Chinese |
-| `RECIPES.md` | 25 module recipes: how to build it, key code, real traps |
+| `RECIPES.md` | 27 module recipes: how to build it, key code, real traps |
 | `RECIPES.zh-CN.md` | the same recipes in Chinese |
 | `audit.py` | the static auditor (Python 3 stdlib, no dependencies; tracked + untracked files) |
 | `selftest.py` | negative self-test: one defect fixture per rule + doclint (EN/zh consistency) |

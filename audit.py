@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """webdev-harness auditor — static scan for web repositories (Next.js/TypeScript first).
 
-Rules R1-R23 are defined in CHECKLIST.md (same folder): security (R1-R10),
+Rules R1-R24 are defined in CHECKLIST.md (same folder): security (R1-R10),
 transport/content protection (R6-R8, R11), data integrity and build output
-(R23), cost and caching (R15-R17), operations (R18-R22), verification. Heuristic, stdlib-only: this
+(R23), cost and caching (R15-R17), operations (R18-R24), verification. Heuristic, stdlib-only: this
 scans TEXT, it never imports or executes target code, so hostile repo content
 cannot run. It knows nothing about the live platform: a clean run means the
 known lazy mistakes are absent, not that the site is safe or cheap.
@@ -124,6 +124,11 @@ KEYED_RE = re.compile(r"readGate|KEY_REQUIRED|validReadKey")
 EDGE_CACHE_RE = re.compile(r"s-maxage|stale-while-revalidate|[\"']public[ ,]")
 PASSWORD_CMP_RE = re.compile(r"\b(password|passwd|secret)\b\s*={2,3}\s*[A-Za-z_]\w*", re.I)
 RATE_LIMIT_FILE_RE = re.compile(r"ratelimit|rate_limit|limiter", re.I)
+# a document that mentions the platform-side outer gate (R24)
+EDGE_GATE_RE = re.compile(r"\bwaf\b|firewall|防火墙|edge rate|边缘限", re.I)
+# R24: a platform note only counts as written down when it carries a date — an undated
+# "not yet enabled" line is exactly how a live rule gets "corrected" away
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # `catch {` (no binding) is legal JavaScript; both spellings are checked.
 FAIL_OPEN_RE = re.compile(r"catch\s*(?:\([^)]*\))?\s*\{[^}]*return\s+true")
 PREF_COOKIE_RE = re.compile(r"locale|theme|consent|prefs", re.I)
@@ -280,6 +285,8 @@ def rule_r2_secrets(root, scanned):
 def scan_code_rules(root, scanned):
     has_robots = False
     robots_ok = False
+    limiter_in_app = False  # R24: the app counts rate limits itself
+    edge_gate_doc = False   # R24: some document pins the platform-side gate down with a date
     next_config_seen = False
     next_config_text = ""
     user_url_inputs = False
@@ -427,6 +434,8 @@ def scan_code_rules(root, scanned):
                 policy_seen = True
         if path.suffix.lower() in DOC_EXTS and POLICY_HEADING_RE.search(text):
             policy_seen = True
+        if path.suffix.lower() in CODE_EXTS and RATE_LIMIT_FILE_RE.search(text):
+            limiter_in_app = True
         if re.search(r"\burl\b", text) and ("input" in text or "body" in text or "form" in text):
             user_url_inputs = True
 
@@ -497,6 +506,24 @@ def scan_code_rules(root, scanned):
         add("R21", "INFO", prerendered[0], 1,
             f"{len(prerendered)} routes are rendered at build time from the database ({shown}) — a database outage also blocks every deploy; "
             "the runbook must say how to redeploy")
+    # R24 — the in-app limiter's outer gate must be written down where the repo can see it,
+    # with a date: an undated platform note ("后台可开，还没开") is how a live rule gets "corrected" away.
+    if limiter_in_app and scanned is not None:
+        for name in sorted(scanned):
+            if Path(name).suffix.lower() not in DOC_EXTS:
+                continue
+            text = load(root, name)
+            for m in EDGE_GATE_RE.finditer(text):
+                if DATE_RE.search(text[max(0, m.start() - 200):m.end() + 200]):
+                    edge_gate_doc = True
+                    break
+            if edge_gate_doc:
+                break
+    if limiter_in_app and not edge_gate_doc:
+        add("R24", "WARN", "src", 1,
+            "rate limits are counted inside the app but no document pins the edge gate down with a date "
+            "(Vercel Firewall rate limit) — floods pay an invocation + database writes before the refusal, and an "
+            "undated platform rule gets 'corrected' by the next reader; add the rule and a dated README line (recipe 27)")
 
 
 def rule_r14_git_identity(root):

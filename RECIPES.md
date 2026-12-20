@@ -1,8 +1,8 @@
 # Module Recipes (with known pitfalls)
 
-26 recipes, ordered by "how a new project is assembled"; 18–25 come from the
-2026-12-16 read-quota outage, 26 from the share-buttons work, with 12-18 and
-12-20 lessons folded in throughout. Code
+27 recipes, ordered by "how a new project is assembled"; 18–25 come from the
+2026-12-16 read-quota outage, 26 from the share-buttons work, 27 from the
+game site's edge gate, with 12-18 and 12-20 lessons folded in throughout. Code
 snippets are TypeScript / Next.js App Router; the live reference
 implementation is `ai-neologism/src/lib/*`. Each recipe ends with the traps
 hit in practice. Anything marked "revised 12-16 / fixed 12-20" is a place
@@ -387,6 +387,12 @@ Template:
 at 100% — different per vendor, and **not knowing is part of the incident**.
 **Trap ②**: the exposure table must include **pages**. In 12-16 the data left
 through the /index page while the API side stayed at zero.
+**Trap ③** (12-20): polling `vercel ls` for a build's status — the table's
+rows shift as deployments finish; follow the deployment **URL**, never a
+line number (three polls read three different rows). **Trap ④** (12-20):
+Turso's SQL-over-HTTP endpoint takes **https://**, not the `libsql://`
+connection string the drivers use — handing `libsql://` to urllib/curl
+fails with "unknown url type", not with an auth error.
 
 ## 21. Who is visiting my site (new 12-16)
 
@@ -572,3 +578,39 @@ images re-rendered per fetch — ISR-cache them, and on param routes
 family); tests that rebuild a lab copy must strip exactly the injected
 newline — lab files keep `\r\n` while injected content is `\n` (12-20, two
 round-trips to get right).
+
+## 27. The edge rate limit: refuse floods at the door (new 12-20)
+
+A database-backed limiter counts **inside** the app: every flood request
+costs a function invocation and two counter writes **before** it is refused
+— the attacker spends nothing while your quotas burn (the 12-16 outage
+shape). Vercel's Firewall can rate-limit at the edge, where the request
+dies before it reaches any code or database. Reference: `ai-neologism`
+(rule `api-rate-limit-floor`, 300/60s on /api/) and `neologos-ludens`
+(the same rule at 100/60s + managed AI Bots deny).
+
+1. **Layering.** The edge rule is a **flood floor, not the policy**: size it
+   above every app-layer quota (the app's fine per-guest/per-route limits
+   stay authoritative) but below any sustained attack; humans behind one
+   shared egress IP (school, office NAT) share the budget, so leave
+   headroom.
+2. **CLI flow** (no redeploy, live in seconds, reversible): `vercel firewall
+   rules update <name> --action rate_limit --rate-limit-requests 100
+   --rate-limit-window 60 --rate-limit-keys ip` → staged draft → `vercel
+   firewall diff` → `vercel firewall publish -y` (`firewall discard` undoes
+   the draft).
+3. **Write the rule's provenance into its own `--description`** — which
+   review finding, which date. Platform-side rules are invisible to git;
+   without a description their reason lives nowhere, and a repo README
+   without a dated line gets "corrected" by the next reader (12-20: the
+   README claimed the gate was off while it had been live for hours → R24).
+4. **robots.txt is a request, the firewall is enforcement.** The managed
+   `ai-bots` rule switches with `vercel firewall rules update ai-bots
+   --action deny` — turn it on when the site's own terms already tell the
+   AI training crawlers to keep out.
+
+**Trap ①**: `vercel firewall rules update` with only the rate-limit flags
+answers "No changes detected" and stages nothing — pass `--action
+rate_limit` explicitly (12-20, two wasted rounds). **Trap ②**: a polling
+loop over `vercel ls` must follow the deployment URL — the table's rows
+shift as builds finish, and a line-number poll reads a stale row.
