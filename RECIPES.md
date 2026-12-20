@@ -1,6 +1,6 @@
 # Module Recipes (with known pitfalls)
 
-25 recipes, ordered by "how a new project is assembled"; 18–25 come from the
+26 recipes, ordered by "how a new project is assembled"; 18–25 come from the
 2026-12-16 read-quota outage, with 12-18 and 12-20 lessons folded in. Code
 snippets are TypeScript / Next.js App Router; the live reference
 implementation is `ai-neologism/src/lib/*`. Each recipe ends with the traps
@@ -506,3 +506,50 @@ build instead. And when a git-push deploy fails with an adapter
 `ENOENT …/.segment.rsc` while `vercel build --prod` succeeds locally, that
 is a stale project build cache — a dependency bump (or a Redeploy with the
 build cache disabled) retires it.
+
+## 26. Share rows: plain links, one source, injected on the way in (new 12-20)
+
+A share button invites the world in — keep the door a plain link. Reference
+implementations: `ai-neologism/src/lib/share.ts` (React) and
+`neologos-ludens/scripts/share_row.py` (static HTML, injected by the sync
+scripts).
+
+1. **Links, never widgets.** Every target is an `<a>` to the platform's own
+   compose page (`x.com/intent/tweet?text=…&url=…`, `sharer/sharer.php?u=…`,
+   `wa.me/?text=…`, `bsky.app/intent/compose`, `threads.com/intent/post`,
+   `share-offsite?url=…`, `t.me/share/url`, `reddit.com/submit`, `mailto:`).
+   No third-party script loads, nothing leaves before the click, the CSP does
+   not grow a foreign origin. Every parameter value is URL-encoded — a
+   definition carrying `&` or `#` must stay inside its own parameter.
+2. **Text-first vs card-first.** X/WhatsApp/Bluesky/Threads/Telegram/Reddit/
+   Email carry `"word" — definition` in the message; Facebook and LinkedIn
+   take the URL alone and draw the card from the Open Graph tags — so OG
+   completeness (title, description, `og:image` 1200×630) decides how every
+   share looks. Audit those tags before shipping the row, not after.
+3. **One source of markup.** The row is generated from one module and injected
+   where the page cannot carry it: site-owned pages embed it; lab-built pages
+   get it from their sync script on the way in, **idempotently** (a copy that
+   already has the row passes through unchanged) — so a lab rebuild plus the
+   next sync brings the row back. Regenerate, never hand-edit all pages.
+4. **Own script only, and only where it earns its place.** The copy button and
+   the phone's share sheet need JS — the site's own, never a platform SDK.
+   Coarse pointer + Web Share API → the sheet replaces the per-platform links
+   (every installed app is one tap away there); without JavaScript the plain
+   links simply stay. Phones that gain their first script this way break every
+   "no script in this page" assertion — update those tests in the same change.
+5. **Print pages hide the row** (`@media print { display: none }`) — a page
+   that exists to be printed must not print a share bar. And a `display: flex`
+   class **defeats the `hidden` attribute**: restate `[hidden] { display: none }`
+   or the "could not copy" fallback shows on success too (12-20, caught by a
+   screenshot).
+
+**Traps**: platforms quietly change their compose URLs and deprecate params
+(Facebook's `quote=` is dead; Threads' intent is undocumented — treat it as
+expendable and last); a logged-out Facebook sharer serves a login page and
+bot-blocks scripted fetches with 400 — test share URLs in a real browser, not
+with curl; preview-crawler fetches are a cost channel (ai-neologism's card
+images re-rendered per fetch — ISR-cache them, and on param routes
+`revalidate` alone is not enough without `generateStaticParams`, recipe 15's
+family); tests that rebuild a lab copy must strip exactly the injected
+newline — lab files keep `\r\n` while injected content is `\n` (12-20, two
+round-trips to get right).
