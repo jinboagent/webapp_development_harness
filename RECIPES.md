@@ -1,7 +1,8 @@
 # Module Recipes (with known pitfalls)
 
 26 recipes, ordered by "how a new project is assembled"; 18–25 come from the
-2026-12-16 read-quota outage, with 12-18 and 12-20 lessons folded in. Code
+2026-12-16 read-quota outage, 26 from the share-buttons work, with 12-18 and
+12-20 lessons folded in throughout. Code
 snippets are TypeScript / Next.js App Router; the live reference
 implementation is `ai-neologism/src/lib/*`. Each recipe ends with the traps
 hit in practice. Anything marked "revised 12-16 / fixed 12-20" is a place
@@ -194,6 +195,9 @@ place, date, channel — never a value); rule R22 keeps reminding until
 `rotated_at` is set; deadline 72 hours.
 **Trap**: real values typed into `.env.example` (nearly committed 11-01);
 commit identity carrying a real mailbox (noreply before any public push).
+**Trap (12-20)**: `vercel link` silently rewrites the repository's `.env.local`
+with the project's pulled environment (including `VERCEL_OIDC_TOKEN`) — back
+that file up before linking.
 
 ## 14. Self-converging schema + file-lock retries (revised 12-16)
 
@@ -440,6 +444,14 @@ the specific addresses (reversible), **never an ASN-wide rule**; the cost
 stays safe because of recipe 15 — with ISR, it chews the cache, not the
 database.
 
+The firewall itself is CLI-manageable and goes live without a deploy: custom
+rules are staged as a draft (`vercel firewall rules add <name> --action deny
+--condition '{"type":"geo_as_number","op":"eq","value":<asn>}'`), reviewed with
+`vercel firewall diff`, published with `vercel firewall publish -y`; the
+managed AI-crawler rule switches with `vercel firewall rules update ai-bots
+--action deny`; single addresses with `vercel firewall ip-blocks block <ip>`.
+`status` / `rules list` / `traffic` / `bot-management` are read-only.
+
 ## 23. Platform environment check (new 12-16)
 
 `process.env.X` in code is an *expectation*; auditor rule R18 lists them and
@@ -454,7 +466,11 @@ The 12-16 run found `TRUST_PROXY` (unset → one shared limiter bucket) and
 `CRON_SECRET` (unset → the nightly coining job answered 401 for 15 nights).
 **Trap ①**: switches compared with literals (`TRUST_PROXY === "true"`) fail
 **silently** when unset — either set them on the platform or make the code
-fail loudly at boot. **Trap ②**: nightly jobs need a **dead man's switch** —
+fail loudly at boot. **Trap ③**: setting an environment variable in the
+platform dashboard does **not** redeploy — the running deployment keeps the
+old values until `vercel redeploy <production-url>` or any new deployment
+(measured 12-16: two redeploys to light the guest system).
+**Trap ②**: nightly jobs need a **dead man's switch** —
 a `cron_runs(job, status, ran_at)` table, an alarm when the last success is
 older than 25 hours; plus `/api/health` returning "is each required variable
 set" (names and booleans, no values), database reachability and the last job
@@ -506,6 +522,9 @@ build instead. And when a git-push deploy fails with an adapter
 `ENOENT …/.segment.rsc` while `vercel build --prod` succeeds locally, that
 is a stale project build cache — a dependency bump (or a Redeploy with the
 build cache disabled) retires it.
+The clean CLI hammer: `vercel deploy --prod --force` builds from scratch
+(force discards the build cache; `--with-cache` retains it) — that is what
+retired the poisoned cache on 12-20.
 
 ## 26. Share rows: plain links, one source, injected on the way in (new 12-20)
 

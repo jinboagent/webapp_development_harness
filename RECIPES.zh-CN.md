@@ -1,6 +1,6 @@
 # 模块配方(附已知坑)
 
-26 个配方,按"新项目搭建顺序"排列;18–25 来自 2026-12-16 的读额度事故。代码片段为
+26 个配方,按"新项目搭建顺序"排列;18–25 来自 2026-12-16 的读额度事故,26 来自分享栏(12-20)。代码片段为
 TypeScript/Next.js App Router 语境,活参考实现指向 `ai-neologism/src/lib/*`。每条末尾列出实战中踩过的坑。
 **凡标了"12-16 修订"的地方,旧版配方给过相反或有害的建议。**
 
@@ -322,6 +322,13 @@ Google——但 Vercel 的爬虫识别(botName,带验证)显示真 googlebot 只
 ③ 单 IP 集中度(本例 98.5% 的流量来自一个 IP)。处置:`firewall ip-blocks block <ip>` 封具体 IP(可逆),
 **不封整个 ASN**;成本无虞的根子见配方 15——ISR 之后它啃的是缓存,不是数据库。
 
+防火墙本身可以用 CLI 操作且发布即生效、无需部署:自定义规则先暂存草稿
+(`vercel firewall rules add <名称> --action deny --condition '{"type":"geo_as_number","op":"eq","value":<ASN>}'`),
+`vercel firewall diff` 审阅、`vercel firewall publish -y` 发布;托管规则用
+`vercel firewall rules update ai-bots --action deny` 切换;单 IP 用
+`vercel firewall ip-blocks block <ip>`;`status` / `rules list` / `traffic` /
+`bot-management` 只读。
+
 ## 23. 平台环境变量核对(12-16 新增)
 
 代码里的 `process.env.X` 只是"期望";审计器 R18 把清单列出来,`platform_env_check.py` 拿它和平台**实际定义的名字**比对
@@ -333,6 +340,8 @@ python platform_env_check.py ../ai-neologism --project ai-neologism
 
 12-16 实测结果:代码要 `TRUST_PROXY`(没设 → 全站一个限速桶)和 `CRON_SECRET`(没设 → 夜间造词连续 15 晚 401)。
 **坑 ①**:用字面量比较的开关(`TRUST_PROXY === "true"`)不设时**静默**失效,不报错——这类变量要么设上,要么让它在生产里启动即报错。
+**坑 ③**:在平台后台设置环境变量**不会**自动重新部署——运行中的部署继续用旧值,
+要 `vercel redeploy <生产地址>` 或任意新部署才生效(12-16 实测:游客系统上线花了两轮部署)。
 **坑 ②**:定时任务要有**死人开关**——`cron_runs(job, status, ran_at)` 表,距上次成功超过 25 小时就告警;再加一个 `/api/health`
 返回"各必需变量是否已设置"(名字和布尔值,不出值)、数据库连通性、上次任务时间,给外部拨测用。
 
@@ -354,6 +363,7 @@ export async function rateLimit(identity: string, max: number, windowMs: number)
 密钥一侧:任何凭证一旦进过聊天/终端回显/agent 转录,立刻登记进 `secrets-registry.json`
 (`{"name","where","how","exposed_at","rotated_at"}`,永不含值),审计器 R22 每次提交都会提醒,
 轮换完把 `rotated_at` 填上。新值只进平台后台和本地被忽略的文件。
+**坑(12-20)**:`vercel link` 会静默改写仓库的 `.env.local`(拉入项目环境,含 VERCEL_OIDC_TOKEN)——link 前先备份该文件。
 
 ## 25. 不连数据库也能构建 + 降级页面(12-16 新增)
 
@@ -365,6 +375,11 @@ export async function rateLimit(identity: string, max: number, windowMs: number)
    而不是 500。测试里让数据库抛错,断言公开页不是 500。
 
 **坑**:数据库侧的故障往往和"要部署的正是数据库相关修复"同时发生——运行手册里必须写明解封后重新部署(配方 20)。
+**坑 ③(12-20, Windows)**:`vercel deploy --prebuilt` 上传含 `[locale]` 方括号目录的产物会失败
+(CLI 把方括号当通配符)——别重试,直接修构建。git 推送的部署报适配器 `ENOENT …/.segment.rsc`
+而本地 `vercel build --prod` 一切正常 = 项目构建缓存有毒;依赖升级(或后台 Redeploy 时关闭构建缓存)能清掉;
+最直接的 CLI 重锤:`vercel deploy --prod --force` 从零构建(force 即丢弃构建缓存,`--with-cache` 才保留)——
+12-20 就是用它清掉的毒缓存。
 
 ## 26. 分享栏:纯链接、单一来源、拷贝时注入(12-20 新增)
 
