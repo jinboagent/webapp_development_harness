@@ -181,6 +181,13 @@ const pending = await db.execute("SELECT id, word FROM words WHERE concept_id IS
 **坑 ④**:next build 的 prerender worker 会并发跑 ensureSchema——新索引首次创建时要
 busy_timeout + 重试,否则构建锁死。
 
+**坑 ⑤(12-20 实战,极隐蔽):路由目录别叫 `index/`。** App Router 里 `app/page.tsx`("/")
+和 `app/index/page.tsx`("/index")的预渲染产物**同名**——都是 `.next/server/app/index.html`
+(+ index.rsc/index.segments),谁后渲染谁占,另一条路由就在构建输出里被静默覆盖。本地 `next
+build` 全绿、逐部署复现、清缓存/升级框架都治不了,因为撞的是产物本身。症状:一条路由显示另一条
+路由的内容。把 /index 从 force-dynamic 改成 ISR 后才触发(动态页不产文件,撞车睡着)。修法:换
+URL + 308 重定向(本次 /index → /browse)。**新增路由前先想一遍它的产物文件名**。
+
 ## 16. 热路径复合索引
 
 索引设计口诀:**过滤列在前、排序列在后**——`(language, status, published_at DESC)` 一条
