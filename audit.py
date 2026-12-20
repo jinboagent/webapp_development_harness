@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """webdev-harness auditor — static scan for web repositories (Next.js/TypeScript first).
 
-Rules R1-R22 are defined in CHECKLIST.md (same folder): security (R1-R10),
-transport/content protection (R6-R8, R11), data integrity, cost and caching
-(R15-R17), operations (R18-R22), verification. Heuristic, stdlib-only: this
+Rules R1-R23 are defined in CHECKLIST.md (same folder): security (R1-R10),
+transport/content protection (R6-R8, R11), data integrity and build output
+(R23), cost and caching (R15-R17), operations (R18-R22), verification. Heuristic, stdlib-only: this
 scans TEXT, it never imports or executes target code, so hostile repo content
 cannot run. It knows nothing about the live platform: a clean run means the
 known lazy mistakes are absent, not that the site is safe or cheap.
@@ -510,6 +510,26 @@ def rule_r14_git_identity(root):
         pass
 
 
+
+def rule_r23_route_collision(root):
+    """`app/page.tsx` ("/") and `app/index/page.tsx` ("/index") both prerender
+    to the same build-output file - `.next/server/app/index.html` (+ index.rsc
+    and index.segments) - and the last writer wins: one route silently serves
+    the other's page (2026-12-20: "/" served a whole 5.7 MB dictionary page
+    for four days). The collision survives cache clears, redeployes and
+    framework upgrades because it is the build output itself. A route
+    directory named `index/` beside a root page is never safe.
+    """
+    for base in ("src/app", "app"):
+        app_dir = root / base
+        has_root = (app_dir / "page.tsx").is_file() or (app_dir / "page.jsx").is_file()
+        has_index = (app_dir / "index" / "page.tsx").is_file() or (app_dir / "index" / "page.jsx").is_file()
+        if has_root and has_index:
+            add("R23", "CRITICAL", f"{base}/index/page.tsx", 1,
+                "this route and the root page both prerender to app/index.html - the build outputs collide and one route serves the other's page; "
+                "rename the route (e.g. /index -> /browse) with a 308 redirect")
+
+
 def rule_r22_secrets_registry(path):
     """Secrets known to have been exposed must be rotated within days.
 
@@ -561,6 +581,7 @@ def main():
     rule_r2_secrets(root, scanned)
     scan_code_rules(root, scanned)
     rule_r14_git_identity(root)
+    rule_r23_route_collision(root)
     if not args.no_secrets_registry:
         rule_r22_secrets_registry(args.secrets_registry)
 

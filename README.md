@@ -1,85 +1,136 @@
-# webdev-harness — 网站开发护栏框架
+# webdev-harness — the web development guardrail framework
 
-**为什么、怎么用、有什么好处**——三件事讲完，其余文件是细节。
+**Why it exists, how to use it, what it buys you** — the rest of the files
+are the details.
 
-## 一、为什么要有它
+> 中文版：[README.zh-CN.md](README.zh-CN.md) · Chinese version here.
 
-因为这个工作区的真实分工是：**AI agent 写代码（快，但每个错误都挑最懒的写法），产品负责人验收（不逐行看代码）**。这个组合下，错误不是"会不会犯"的问题，而是"犯了几天才发现"的问题。本框架的全部规则都来自真实事故，不是理论清单：
+## 1. Why it exists
 
-| 事故 | 教训 → 框架里的对应物 |
+The real division of labour in this workspace: **an AI agent writes the code
+(fast, and every mistake is written the laziest possible way), a product
+owner accepts it (and does not review code)**. In that pairing, mistakes are
+not a question of "if" but of "how many days until anyone notices". Every
+rule in this framework comes from a real incident, not from a theory list:
+
+| Incident | Lesson → where it lives in the framework |
 |---|---|
-| **2026-12-16 Turso 读额度烧穿**：16 天用完 25 亿行，数据库被封，词条页全部 500。三个"每处都很小"的原因叠加：冷启动全表扫描 × 贵页面不缓存 × API 翻页无上限，16 天无人发现 | 九层里的**成本与缓存层**（R15–R17）、读成本守卫测试（配方 18）、运行手册（配方 20）、爬虫策略（配方 22） |
-| **2026-11-26 Vercel 402 停机**：账户级额度问题，部署全停 | 供应商配额表进了运行手册模板（配方 20） |
-| **2026-11-29 词条页 500**：4,775 个词 `verification_json` 为空 | "每个安全/数据行为必须有测试断言"（⑧ 验证护栏层） |
-| **2026-12-14 框架漏用**：框架建好三周后，新站点开工时没人读它 | ⑨ **执行纪律层**：pre-commit 钩子、AGENTS.md 模板、事故回放——让框架"存在"变成框架"拦得住" |
-| 限速器 fail-open、SQL 拼接、密钥进聊天…… | ①–④ 层每条规则，出处见 CHECKLIST 里的 P/F/N 编号 |
+| **2026-12-16 Turso read quota burned through**: 2.5B rows in 16 days, database blocked, every word page 500. Three "tiny everywhere" causes: a full scan on cold start × an uncached expensive page × an uncapped API page number, unnoticed for 16 days | the **cost & caching layer** (R15–R17), the read-cost guard test (recipe 18), the runbook (recipe 20), the crawler policy (recipe 22) |
+| **2026-12-20 route collision**: `/` served the whole 5.7 MB dictionary page for four days because `app/page.tsx` and `app/index/page.tsx` prerender to the same build-output file | **R23** (critical), recipe 15 pitfall ⑤ |
+| **2026-12-18 the 36× spike "from Google LLC"**: a scraper renting Google Cloud VMs inside the one ASN we dare not block | recipe 22 pitfall ④: an ASN is not an identity |
+| **2026-11-26 Vercel 402 outage**: account-level quota, every deployment stopped | the vendor quota table in the runbook template (recipe 20) |
+| **2026-11-29 word pages 500**: 4,775 rows with empty verification JSON | "every security/data behaviour must be asserted by a test" (layer ⑧) |
+| **2026-12-14 the framework existed but nobody read it** | layer ⑨ **execution discipline**: pre-commit hook, AGENTS snippet, incident replay — turning "the framework exists" into "the framework catches you" |
+| Fail-open limiters, SQL interpolation, keys pasted into chat… | one rule each in layers ①–④, sources in the CHECKLIST (P/F/N numbers) |
 
-一句话：**没人盯着的东西一定会坏；"存在"的框架没有价值，"提交时拦住你"的框架才有。**
+In one sentence: **anything nobody watches will break; a framework that
+merely exists is worthless — a framework that stops you at commit time is
+not.**
 
-## 二、它是什么
+## 2. What it is
 
-九个层，22 条机器规则（`R1–R22`，与审计器一一对应）+ 每层人工是非题：
+Nine layers, 23 machine rules (`R1–R23`, one-to-one with the auditor) plus
+yes/no human items per layer:
 
-| 层 | 管什么 | 代表规则 |
+| Layer | Covers | Representative rules |
 |---|---|---|
-| ① 身份与钥匙 | 密钥只存哈希、暴露必登记、限期轮换 | R1 R5 R9 R22 |
-| ② 输入与输出净化 | SQL 参数化、出站剥私有列、URL 白名单 | R3 R4 R12 |
-| ③ 滥用与限速 | 写读都有配额、fail-closed 且失败可见 | R5 R13 |
-| ④ 传输与内容防护 | CSP/HSTS/cookie、缓存不泄钥匙、爬虫策略 | R6 R7 R8 R11 R19 |
-| ⑤ 数据完整性 | 事务参数归一、schema 自收敛、迁移可回滚 | （测试守） |
-| ⑥ 成本与缓存 | 数据库读取量就是账单：该缓存必缓存、索引必命中、启动路径零扫描 | R15 R16 R17 |
-| ⑦ 运行与可观测 | 环境变量核对、运行手册、构建不依赖活库 | R18 R20 R21 |
-| ⑧ 验证护栏 | 密钥模式、动态执行、提交身份 | R2 R10 R14 |
-| ⑨ 执行纪律 | 让框架被真的执行（钩子/回放/登记） | （人工） |
+| ① Identity & keys | hash-only storage, exposure registry, deadlines | R1 R5 R9 R22 |
+| ② Sanitisation | parameterised SQL, outbound stripping, URL allowlists | R3 R4 R12 |
+| ③ Abuse & rate limiting | quotas on reads and writes, fail-closed *and visible* | R5 R13 |
+| ④ Transport & content | CSP/HSTS/cookies, caches never leak keyed data, crawler policy | R6 R7 R8 R11 R19 |
+| ⑤ Data integrity & build output | transaction normalisation, schema convergence, **route-output collision** | R23 |
+| ⑥ Cost & caching | database reads are the bill: ISR, indexes, startup paths | R15 R16 R17 |
+| ⑦ Ops & observability | env-name check, runbook, build without the DB | R18 R20 R21 |
+| ⑧ Verification | secret patterns, dynamic execution, commit identity | R2 R10 R14 |
+| ⑨ Execution discipline | making the framework actually run (hooks/replay/registry) | (human) |
 
-## 三、怎么用
+## 3. How to use it
 
-**装进一个新仓库（5 分钟，一次性）：**
+**Adopt it in a new repository (5 minutes, once):**
 
 ```bash
-# 1. 复制提交钩子并启用（每次 clone 后重新启用）
+# 1. copy the commit hook and switch it on (re-do after every clone)
 mkdir -p <repo>/.githooks && cp webdev-harness/githooks/pre-commit <repo>/.githooks/
 git -C <repo> config core.hooksPath .githooks
-# 2. 把 TEMPLATE-AGENTS-SNIPPET.md 的内容贴进仓库的 AGENTS.md
-# 3. 按 RECIPES.md 建项目；写 docs/RUNBOOK.md（模板在配方 20）
+# 2. paste TEMPLATE-AGENTS-SNIPPET.md into the repository's AGENTS.md
+# 3. build by RECIPES.md; write docs/RUNBOOK.md (template in recipe 20)
 ```
 
-**日常节奏：**
+**Daily rhythm:**
 
 ```bash
-python audit.py <repo>            # 每次提交前（钩子自动跑）；退出码 0/1/2 = 干净/警告/严重
-python platform_env_check.py <repo> --project <vercel项目>   # 上线前：环境变量名字核对（只看名字）
-python selftest.py                # 每次改过本框架后必须跑（负向夹具 + 文档一致性）
+python audit.py <repo>       # before every commit (the hook runs it); 0/1/2 = clean/warnings/critical
+python platform_env_check.py <repo> --project <vercel-project>   # pre-launch: env names (names only)
+python selftest.py           # after every change to this framework (fixtures + doclint)
 ```
 
-**事故后（48 小时内）：** 新坑回填 CHECKLIST + RECIPES + audit.py + selftest 夹具 → 用**事故前的提交**回放（README"事故回放"段）证明新规则当时能拦住。
+**After an incident (within 48 hours):** fold the new trap into CHECKLIST +
+RECIPES + audit.py + a selftest fixture → **replay the auditor against the
+pre-fix commit** to prove the new rule would have fired (below).
 
-## 四、有了它的好处
+### Incident replay (proving a rule is not decorative)
 
-1. **秒级抓 22 类已知错误**——每类都有真实事故出处，不是理论清单；22 个"故意写错的迷你仓库"证明每条规则真的会响（`selftest.py`，exit 0 才算数）。
-2. **成本回归**：公开读路径只要出现全表扫描，测试直接失败——"数据库读取量"从没人看的账单变成被断言的行为。12-16 那次 25 亿行的额度，大部分烧在三条本框架现在会拦的查询上。
-3. **事故可证被拦**：用 12-16 修复前的提交回放，R16/R17/R20 全部命中——规则不是纸上谈兵。
-4. **配置失误提前暴露**：`platform_env_check.py` 已实测抓到线上缺失的 `TRUST_PROXY`（不设则全站一个限速桶）和 `CRON_SECRET`（夜间任务 401 了 15 晚没人知道）。
-5. **密钥不再"贴过就忘"**：`secrets-registry.json` 只记名字和日期（永不含值），审计器一直提醒到标记"已轮换"。
-6. **框架本身不会烂**：`doclint` 强制 CHECKLIST ↔ audit.py ↔ 优先级表 ↔ 夹具四处一致；配方数量对不上都算失败。
-7. **省的是真钱**：额度封库 = 网站下线；超额 = 每十亿行 $1。拦截爬虫 + ISR + 索引之后，同样流量预计降到额度的 2% 以内。
+```bash
+# Example: the auditor against the commit BEFORE the 2026-12-16 quota fix
+git -C ../ai-neologism worktree add /tmp/replay 2adda3b^
+python audit.py /tmp/replay
+git -C ../ai-neologism worktree remove /tmp/replay
+```
 
-## 五、边界（诚实声明）
+Replayed 2026-12-16: R16 + R17 + R20 all fire on the pre-fix commit. The
+route-collision rule R23 fires on the pre-fix commit of the 12-20 incident.
 
-- 审计器是**启发式静态扫描**：只读文本、不执行目标代码；抓的是"最懒的错误"，不能证明安全或便宜。
-- 它**看不见平台外部**：Vercel 防火墙、Turso 用量曲线、环境变量是否真的设了（用 platform_env_check 补）、以及全部人工是非题——要人回答。
-- **别对 harness 目录自己跑 audit.py**——它源码里就含密钥检测模式，会自己报自己。
-- 它默认 harness 与被审仓库**相邻**（`../webdev-harness`），或用 `$WEBDEV_HARNESS` 指路；钩子找不到就明说 SKIPPED 并放行——在别的机器上克隆后要重新启用钩子。
+## 4. What it buys you
 
-## 文件
+1. **22+ known mistake classes caught in seconds** — each sourced from a real
+   incident; 22 "deliberately broken mini-repositories" prove every rule
+   actually fires (`selftest.py`, exit 0 or it does not count).
+2. **Cost regression**: any full table scan on a public read path fails the
+   build — "database reads" become asserted behaviour instead of an
+   unread bill. Most of the 2.5B rows of 12-16 burned on queries this
+   framework now stops.
+3. **Incidents provably caught**: the replay against the pre-fix commit
+   fires R16/R17/R20 — the rules are not paper.
+4. **Configuration mistakes surface early**: `platform_env_check.py`
+   found `TRUST_PROXY` (one shared limiter bucket) and `CRON_SECRET` (the
+   nightly job 401-ing for 15 nights) missing in production.
+5. **Secrets stop being "pasted and forgotten"**: `secrets-registry.json`
+   keeps names and dates only (never values) and the auditor reminds until
+   "rotated".
+6. **The framework cannot rot**: `doclint` forces CHECKLIST ↔ audit.py ↔
+   the priority table ↔ the fixtures (English *and* Chinese) to agree; even
+   a wrong recipe count fails.
+7. **It saves real money**: a blocked quota = a site down; overages =
+   $1 per billion rows. After the crawler policy + ISR + indexes, the same
+   traffic sits near 2% of the quota.
 
-| 文件 | 用途 |
+## 5. Boundaries (honest declaration)
+
+- The auditor is a **heuristic static scan**: it reads text, never executes
+  target code; it catches the laziest mistakes, it cannot prove safety or
+  cheapness.
+- It **cannot see outside the repository**: the platform firewall, the Turso
+  usage curve, whether env vars are actually set (use platform_env_check),
+  and every human yes/no item — a person answers those.
+- **Do not run audit.py on this folder itself** — its own source contains the
+  secret-detection patterns and will flag itself.
+- It expects the harness to sit **next to** the audited repository
+  (`../webdev-harness`) or be pointed at via `$WEBDEV_HARNESS`; a missing
+  harness makes the hook say SKIPPED and allow the commit — re-enable the
+  hook after cloning on another machine.
+
+## Files
+
+| File | Purpose |
 |---|---|
-| `CHECKLIST.md` | 九层规则手册（R1–R22 定义在此，附每层人工是非题） |
-| `RECIPES.md` | 25 个模块配方：怎么搭、关键代码、实战坑 |
-| `audit.py` | 静态审计器（Python 3 标准库，无依赖；扫 tracked + untracked） |
-| `selftest.py` | 负向自测：22 个缺陷夹具逐条验证规则会响 + doclint 文档一致性 |
-| `platform_env_check.py` | 代码期望的环境变量名 vs Vercel 实际定义的名字（只读、只比名字） |
-| `secrets-registry.json` | 暴露过的密钥登记（只有名字/位置/日期/渠道，永不含值） |
-| `githooks/pre-commit` | 可复制的提交钩子模板（critical 拒绝提交，warning 放行打印，找不到 harness 明说跳过） |
-| `TEMPLATE-AGENTS-SNIPPET.md` | 贴进任何新仓库 AGENTS.md 的护栏指令 |
+| `CHECKLIST.md` | the nine-layer rulebook (R1–R23 defined here, per-layer human items) |
+| `CHECKLIST.zh-CN.md` | the same checklist in Chinese |
+| `RECIPES.md` | 25 module recipes: how to build it, key code, real traps |
+| `RECIPES.zh-CN.md` | the same recipes in Chinese |
+| `audit.py` | the static auditor (Python 3 stdlib, no dependencies; tracked + untracked files) |
+| `selftest.py` | negative self-test: one defect fixture per rule + doclint (EN/zh consistency) |
+| `platform_env_check.py` | env names the code reads vs names the platform defines (read-only, names only) |
+| `secrets-registry.json` | exposed secrets: names/places/dates only (local-only, never committed) |
+| `secrets-registry.template.json` | the committed template of the same |
+| `githooks/pre-commit` | copy-paste commit hook (critical refuses, warning passes, missing harness says SKIPPED) |
+| `TEMPLATE-AGENTS-SNIPPET.md` | guardrail instructions for any repository's AGENTS.md (EN + 中文) |

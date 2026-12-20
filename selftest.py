@@ -135,6 +135,7 @@ DEFECTS = {
     "R19": ({"src/app/robots.ts": 'import type { MetadataRoute } from "next";\n\nexport default function robots(): MetadataRoute.Robots {\n  return { rules: { userAgent: "*", allow: "/", disallow: ["/api/"] } };\n}\n'}, [], [("R19", "INFO")]),
     "R20": ({}, ["docs/RUNBOOK.md"], [("R20", "WARN")]),
     "R22": ({}, [], [("R22", "WARN")]),  # audited with a registry that holds one overdue secret
+    "R23": ({"src/app/index/page.tsx": 'export default function Page() {\n  return <p>index</p>;\n}\n'}, [], [("R23", "CRITICAL")]),
 }
 
 
@@ -143,24 +144,35 @@ def doclint():
     import re
     problems = []
     checklist = (HERE / "CHECKLIST.md").read_text(encoding="utf-8")
+    checklist_zh = (HERE / "CHECKLIST.zh-CN.md").read_text(encoding="utf-8")
     recipes = (HERE / "RECIPES.md").read_text(encoding="utf-8")
+    recipes_zh = (HERE / "RECIPES.zh-CN.md").read_text(encoding="utf-8")
     auditor = AUDIT.read_text(encoding="utf-8")
     number = lambda values: sorted(values, key=int)  # noqa: E731
     defined = set(re.findall(r"\[R(\d+)\]", checklist))
     emitted = set(re.findall(r'add\("R(\d+)"', auditor)) | set(re.findall(r'\("R(\d+)",\s*re\.compile', auditor))
     exercised = {name.split()[0][1:] for name in DEFECTS}  # "R16" / "R5 const handler" -> "16"
+    zh_defined = set(re.findall(r"\[R(\d+)\]", checklist_zh))
+    if defined != zh_defined:
+        problems.append(f"CHECKLIST.zh-CN.md defines R{number(zh_defined)} but CHECKLIST.md defines R{number(defined)}")
     if defined != emitted:
         problems.append(f"CHECKLIST defines R{number(defined)} but the auditor emits R{number(emitted)}")
     if emitted - exercised - {"21"}:  # R21 fires on the CLEAN fixture by design (it is an informational reminder)
         problems.append(f"no defect fixture exercises R{number(emitted - exercised - {'21'})}")
-    priority = checklist[checklist.index("优先级速查"):] if "优先级速查" in checklist else ""
+    priority = checklist[checklist.index("Priority Quick Table"):] if "Priority Quick Table" in checklist else checklist[checklist.index("优先级速查"):] if "优先级速查" in checklist else ""
     ranked = set(re.findall(r"R(\d+)", priority))
     if defined - ranked:
         problems.append(f"the priority table does not rank R{number(defined - ranked)}")
     heads = re.findall(r"^## (\d+)\. ", recipes, re.M)
-    claimed = re.search(r"(\d+) 个配方", recipes)
+    claimed = re.search(r"(\d+) recipes", recipes)
     if claimed and int(claimed.group(1)) != len(heads):
         problems.append(f"RECIPES.md claims {claimed.group(1)} recipes, has {len(heads)}")
+    heads_zh = re.findall(r"^## (\d+)\. ", recipes_zh, re.M)
+    claimed_zh = re.search(r"(\d+) 个配方", recipes_zh)
+    if claimed_zh and int(claimed_zh.group(1)) != len(heads_zh):
+        problems.append(f"RECIPES.zh-CN.md claims {claimed_zh.group(1)}, has {len(heads_zh)}")
+    if len(heads_zh) != len(heads):
+        problems.append(f"RECIPES.md has {len(heads)} recipes but RECIPES.zh-CN.md has {len(heads_zh)}")
     return problems
 
 

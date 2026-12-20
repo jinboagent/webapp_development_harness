@@ -1,136 +1,276 @@
-# 九层开发护栏检查表
+# Nine-Layer Web Development Guardrail Checklist
 
-规则编号 `R*` 与 `audit.py` 一一对应。每条规则必须同时出现在四个地方——本表、审计器、优先级速查、
-`selftest.py` 的夹具——`selftest.py` 里的 doclint 会核对这四处是否一致。每层 = 目标 + 机器可查规则 + 人工项(是非题)。
-实战出处:P1–P10(bug 报告)/ F3(限速)/ N1–N10(安全二审)/ 4f33c53(Hrana 坑)/ 11-21 两役(读成本 + 钥匙化)/
-**12-16 读额度事故**(Turso 月额度 16 天烧完、封库,词条页全部 500)。
+Rule numbers `R*` map one-to-one to `audit.py`. Every rule must appear in four
+places — this table, the auditor, the priority table and a `selftest.py`
+fixture — and `doclint` (inside selftest.py) fails when they drift apart.
+Each layer = machine rules + yes/no human items.
+Field provenance: P1–P10 (bug reports), F3 (rate limiting), N1–N10 (security
+second review), 4f33c53 (Hrana trap), the 11-21 campaigns (read cost +
+keying), and the **2026-12-16 read-quota outage** (Turso plan exhausted in 16
+days, database blocked, every word page 500).
 
-一句话总纲:**数据库读取是要花钱的;爬虫是公开站点的主要流量;没人盯着的东西一定会坏。**
+One-sentence summary: **database reads are money; crawlers are most of a
+public site's traffic; anything nobody watches will break.**
 
----
-
-## ① 身份与钥匙层
-
-**目标**:没有账号体系也能有可追溯、可晋升、可吊销的身份;一切凭证只存哈希;暴露过的密钥限期轮换。
-
-- [R1] **(严重)** 任何 `.env*` 文件被 git 追踪(白名单:`.env.example`)→ 立即移出并轮换。
-- [R9] **(严重)** 密码/秘密做**明文等值比较**(应是哈希后比对,恒定时间更佳)。
-- [R5] **(警告)** `GET` 路由既无读门也无显式开放标记 → 哪个接口是"故意公开"必须写成白名单,而不是默认漏开。
-- [R22] **(警告)** 已暴露的密钥超过 2 天还没标记为已轮换。登记在 harness 目录的 `secrets-registry.json`——只有名字、位置、日期、渠道,**永不含值**。
-- 人工:
-  - 凡**进过聊天、终端回显、agent 转录**的凭证一律视为已暴露(不只是"在本地文件存过")。72 小时内轮换了吗?
-  - 新值只进平台后台和本地被忽略的文件,不再经过聊天——做到了吗?
-  - 读路径用的是只读令牌吗?令牌有有效期吗(≤ 90 天)?
-  - 钥匙轮换有截止日和责任人吗("记进待办"不算机制——12-16 事故时轮换待办挂了 38 天)?
-
-## ② 输入与输出净化层
-
-**目标**:信任边界只有一条——**写入时消毒、渲染时再检查、出站时剥离**;客户端声明一律不可信。
-
-- [R3] **(严重)** SQL 模板串里出现 `${…}` 插值(应全部 `?` 参数化)。
-- [R4] **(提示)** API 路由引用私有列(`*_key_hash` / `contact_email` / `voter_hash`)却未见 `toPublic`/净化引用 → 人工复核出站边界。
-- [R12] **(提示)** 项目接受用户 URL,却搜不到 scheme 白名单(`javascript:`/`data:` 拦截)的痕迹。
-- 人工:字段上限(LIMITS)逐字段核对;类目/枚举白名单;**服务端权威核验**(客户端提交的验证包一律丢弃重跑,见配方 6)。
-
-## ③ 滥用与限速层
-
-**目标**:每个可写端点都有配额;限速器**fail-closed** 且**失败时看得见**;身份指纹不被伪造。
-
-- [R13] **(严重)** 限速器实现里 `catch` 块 `return true` → 挂了就放行 = 不是限速器(fail-open)。
-- [R5] 同上,写端点无 `rateLimit` 引用 → 警告。
-- 人工:
-  - 限速 identity 依赖的环境变量**在平台上确实设了**吗?不设 `TRUST_PROXY` 时全站访客共用一个限速桶(12-16 实测:线上没设)。用 `platform_env_check.py` 核对。
-  - 限速器的存储挂了,调用方拿到的是 **503 + 日志**,还是静默的 429?静默 429 会把故障期的流量从日志里抹掉。
-  - 每个"用钥匙做 identity"的限速,换钥匙能不能重开一个桶?(**12-20 已修成代码**:words/seeds/读门三条公开路径在钥匙之下都加了按地址的下限——记住这个模式:**凡按钥匙限速,必须有一条按地址的下限兜底**,因为钥匙免费、可无限铸造)
-  - 限速窗口与配额表(本项目:投稿 10/h + 地址 20/h、种子 30/h + 地址 60/h、编辑 30/h、投票 20/min、造钥匙 10/h、**读 120/min/钥匙 + 地址 600/min**);每个限速键的 identity 设计。
-
-## ④ 传输与内容防护层
-
-**目标**:传输层默认收紧;**缓存绝不能把钥匙数据递给无钥匙的人**;内容权利有法律声明;爬虫有策略。
-
-- [R6] **(严重)** 带钥匙的端点出现 `s-maxage` / `stale-while-revalidate` / `public` 缓存头 → 边缘缓存不按自定义头区分(Vercel 忽略 Vary),会把 A 的响应递给无钥匙者。钥匙响应必须 `private, no-store`。
-- [R7] **(警告)** next.config 缺 CSP 或 HSTS。
-- [R8] **(警告)** `cookies.set` 调用未见 `secure`(生产必须 secure;bearer 型 cookie 还要 httpOnly + SameSite)。
-- [R11] **(提示)** robots.txt 未对 `/api` 与个人页 disallow。
-- [R19] **(提示)** 没有成文的爬虫策略 → 公开站 60 万请求里 68% 来自机房爬虫时,没人事先决定过要不要拦。
-- 人工:
-  - **钥匙只保护接口,不保护页面。**一页能带走整个数据集的路由(`/index` = 一个语种的整本词典),要不要拦、要不要分页,是一个要写下来的决定。
-  - AI 爬虫(ChatGPT、Claude、Meta…)允许还是拒绝?拒绝 = 少一批免费流量和 AI 回答里的曝光;允许 = 内容被整库拿走。写进 robots 和 Firewall。
-  - 机房流量(云厂商 ASN、轮换的浏览器 UA)占比多少?超过 20% 就该上防火墙规则。
-  - 专有许可/ToS 文案(单词不受版权保护,创作文字受——见 About 页)。
-
-## ⑤ 数据完整性层
-
-**目标**:同一 SQL 在本地文件库与远程协议上行为一致;schema 自收敛;热点查询有索引;迁移可回滚。
-
-- 人工(静态难查,靠测试):
-  - **事务参数形式**——libsql 的 `Transaction.execute` 静默丢弃第二个 args 参数(本地驱动接受两参,Hrana 不接受 → "本地全绿、线上 404" 的经典坑;在 withTx 咽喉点归一化,配方 12)。
-  - 写路径的并发竞态重查(事务内重读状态);ensureSchema 幂等自迁移。
-  - schema 变更向后兼容:先加后用,删列放下一次发布(部署期间新旧代码并存)。
-  - 每张表有保留期和清理任务吗?存邮箱/指纹的表有对应的隐私页和删除路径吗?
-- 经验法则:任何"本地好、线上坏"的 DB 症状,先查事务/批量的参数形式。
-
-## ⑥ 成本与缓存层
-
-**目标**:每个公开请求花多少"读取"是已知、有预算、被测试守住的。**数据库读取量就是账单**(Turso 按 rows_read 计费:扫过的每一行都算,不只是返回的行)。
-
-- [R15] **(警告)** `page.tsx` 自己查库、force-dynamic,又既不读 cookies()(词主可见性)也不读 searchParams(查询依赖)→ 没有理由不 ISR。
-- [R17] **(警告)** force-dynamic 页面经由**导入的组件**查库——同上,只是查询藏在别的文件里(12-16 事故:旧审计器只看页面文件本身,`/index` 每次读 7 万行、一个月没报警)。
-- [R16] **(警告)** 启动检查(ensureSchema 一类)里有数据查询,而仓库里没有覆盖它的查询计划守卫测试 → 每次冷启动都在计费(12-16 事故:每次约 1 万行,所有路由都付)。
-- 人工(是非题):
-  - 每个公开路由都有"每次请求读多少行"的数字,并且不超预算?**"没有全表扫描"不等于便宜**——走了索引照样可能读一万行。守卫测试 + 在真实引擎上实测 `rows_read`(配方 18)。
-  - 缓存时长算过账吗?`行/次 × 语种数 × 86400 ÷ revalidate 秒 × 30 天 ≤ 月额度的 5%`?(首页 18k 行 × 4 语种 × 每 5 分钟 = 一个月 6 亿行,占额度四分之一。)
-  - 进程内缓存只当一个实例内部的优化,**不当跨实例缓存**用?(serverless 每个实例各一份、冷启动清零。)
-  - 聚合(COUNT / GROUP BY / 榜单)不在请求路径上现算:合并成一次扫描、物化、或放进 ISR?
-  - 每条 OFFSET 翻页有上限?
-  - 一页能带走 ≥ 100 条记录的路由,必须是 ISR 或者有门?
-
-## ⑦ 运行与可观测层
-
-**目标**:坏了会有人知道;知道的人有一页纸可照着做;修复在故障期间也部署得上去。
-
-- [R18] **(提示)** 代码读取的环境变量清单 → 到平台上逐个核对**名字**(配套 `platform_env_check.py`;值永远不看)。被字面量比较的变量(如 `TRUST_PROXY === "true"`)不设 = 那项保护静默失效。
-- [R20] **(警告)** 仓库里没有额度/故障运行手册(配额、100% 时封还是扣钱、重置日、恢复步骤——配方 22)。
-- [R21] **(提示)** 有路由在构建期读数据库 → 数据库故障期间无法部署;手册里必须有"解封后重新部署"。
-- 人工(是非题):
-  - 每项计量配额都设了 50% / 80% 告警,并且验证过告警送得到你手上?
-  - 每家供应商都能说清:计量单位、月额度、重置日、100% 时封还是扣钱、超额要不要手动开?(写进运行手册的 VENDORS 表。)
-  - 数据库挂掉时:ISR 页面继续供旧页?动态页面给降级页而不是 500?测试里让数据库抛错断言过?
-  - 夜间任务漏跑一次,24 小时内有人知道吗(`cron_runs` 表 / 上次成功时间 / 死人开关)?(12-16 实测:造词任务连续 15 晚 401,没人发现。)
-  - 所有 5xx 进同一个错误上报口;有一个外部拨测?
-  - 每周看一次流量构成(配方 23);近 7 天机房流量占比 < 20%?
-  - 每天备份到另一家存储;每季度做一次恢复演练并比对行数?
-
-## ⑧ 验证护栏层
-
-**目标**:安全行为和成本行为都是**被测试断言过的行为**,不是口头承诺。
-
-- [R2] **(严重)** 被追踪文件中出现密钥模式(AKIA/sk-/JWT/高熵赋值;占位符除外)。
-- [R10] **(严重/警告)** `eval(`、`new Function(`(严重);`dangerouslySetInnerHTML`(警告,须人工复核净化)。
-- [R14] **(提示)** git 提交身份含真实邮箱(发布前应改 noreply;推后只能重写历史)。
-- 人工:
-  - 每个安全行为配一个测试(伪造 XFF 免疫、DNS-rebinding 拦截、私有字段泄漏组、无钥匙 401、假钥匙 401、限速 429);每个成本行为配一个查询计划守卫测试。
-  - **发布前审计**(prepublish-audit:token 格式 grep + git 历史检查)。
-  - CI = 审计器 + 单测 + 成本守卫 + **不连数据库也能构建** + 部署后冒烟;失败自动回滚。
-  - 冒烟里顺手断言 canonical / hreflang / 无障碍(axe);依赖有定期更新和 `npm audit`。
-
-## ⑨ 执行纪律层
-
-**目标**:框架被真的执行,而不是"存在"。12-14 的教训:harness 建好三周后,新站点开工时没人读它。
-
-- 人工(是非题):
-  - 每个仓库都装了 pre-commit 钩子(`.githooks/pre-commit` + `git config core.hooksPath .githooks`),提交前自动跑审计器?新克隆后要重新 set。
-  - 人工项登记在案:每条有责任人、截止日、证据链接,逾期算失败?(靠"记得"等于没有。)
-  - 每次事故后 48 小时内产出一条带夹具的规则,并用**事故前的提交**回放一遍,证明新规则当时能拦住(`selftest.py` 的回放命令,见 README)。
-  - agent 不读、不打印任何 `.env*` 文件;不在回复里复述凭证;报告提交时写上审计器的一行结论。
-  - 改了 harness 之后跑过 `python selftest.py` 吗(doclint + 负向夹具)?
+> 中文版：[CHECKLIST.zh-CN.md](CHECKLIST.zh-CN.md) · Chinese version here.
 
 ---
 
-## 优先级速查
+## ① Identity and Keys
 
-严重(R1 / R2 / R3 / R6 / R9 / R10-eval / R13)= 上线前必须清零;
-警告(R5 / R7 / R8 / R10-innerHTML / R15 / R16 / R17 / R20 / R22)= 修复或写明豁免理由;
-提示(R4 / R11 / R12 / R14 / R18 / R19 / R21,以及 R16、R17 对动态页的提示)= 择期处理,人工项逐条回答。
+**Goal**: traceable, promotable, revocable identity without an account
+system; every credential stored only as a hash; exposed secrets rotated on a
+deadline.
 
-`audit.py` 的退出码只反映机器规则;九层里所有"人工"项它一概看不见。
+- [R1] **(critical)** any `.env*` file tracked by git (whitelist:
+  `.env.example`) → untrack and rotate everything inside.
+- [R9] **(critical)** passwords/secrets compared in **plaintext equality**
+  (compare hashes; constant-time preferred).
+- [R5] **(warning)** a `GET` route with neither a read gate nor an explicit
+  open marker → "intentionally public" must be an allowlist, not an accident.
+- [R22] **(warning)** a known-exposed secret not marked rotated for more than
+  2 days. Registered in this folder's `secrets-registry.json` — names,
+  places, dates, channels only, **never a value**.
+- Human (yes/no):
+  - Any credential that has been through **chat, a terminal echo or an agent
+    transcript** counts as exposed (not only "stored in a local file"). Was
+    it rotated within 72 hours?
+  - New values go only into the platform console and a local ignored file —
+    never through chat again?
+  - Do read paths use a read-only token? Do tokens have an expiry (≤ 90 days)?
+  - Does every rotation have an owner and a deadline? ("remembered in a todo
+    list" is not a mechanism — on 12-16 a rotation todo had hung for 38 days.)
+
+## ② Input and Output Sanitisation
+
+**Goal**: exactly one trust boundary — **sanitise on write, re-check on
+render, strip on outbound**; client claims are never trusted.
+
+- [R3] **(critical)** `${…}` interpolation inside an SQL template string
+  (everything must be `?`-parameterised).
+- [R4] **(info)** an API route referencing private columns (`*_key_hash` /
+  `contact_email` / `voter_hash`) with no `toPublic`/sanitiser in sight →
+  manually re-check the outbound boundary.
+- [R12] **(info)** the project accepts user URLs but no scheme allowlist
+  (`javascript:` / `data:` blocking) can be found.
+- Human: per-field limits (LIMITS) checked one by one; category/enum
+  allowlists; **server-authoritative verification** (client-supplied
+  verification payloads are discarded and re-run — recipe 6).
+
+## ③ Abuse and Rate Limiting
+
+**Goal**: every write endpoint has a quota; the limiter is **fail-closed**
+and **visibly failing**; identity fingerprints cannot be forged.
+
+- [R13] **(critical)** the limiter's `catch` block `return true` → broken
+  limiter lets everything through (fail-open).
+- [R5] ditto, a write endpoint with no `rateLimit` reference → warning.
+- Human (yes/no):
+  - For every key-identity limit, can a new key open a new bucket? (**fixed
+    in code 2026-12-20**: the three public paths — submissions, seeds, reads
+    — now have a per-address floor *beneath* the per-key limit. Remember the
+    pattern: **every per-key limit needs a per-address floor**, because keys
+    are free and infinitely mintable.)
+  - Rate-limit windows and quotas (reference project: submissions 10/h +
+    20/h per address, seeds 30/h + 60/h per address, edits 30/h, votes
+    20/min, key minting 10/h, **reads 120/min per key + 600/min per
+    address**); the identity design of every limit key.
+  - Does the limiter's identity depend on an environment variable that is
+    **actually set on the platform**? With no `TRUST_PROXY` and no VERCEL
+    detection, every visitor collapses into one shared bucket (measured in
+    production 12-16; VERCEL auto-detection shipped 12-20). Check with
+    `platform_env_check.py`.
+  - When the limiter's storage dies, does the caller get **503 + a log
+    line**, or a silent 429? A silent 429 erases the outage's traffic from
+    the logs.
+
+## ④ Transport and Content Protection
+
+**Goal**: transport locked down by default; **caching never hands keyed data
+to keyless callers**; content rights have a legal statement; crawlers have a
+policy.
+
+- [R6] **(critical)** a keyed endpoint with `s-maxage` /
+  `stale-while-revalidate` / `public` cache headers → the edge cache does
+  not vary on custom headers (Vercel ignores Vary) and hands A's response to
+  keyless callers. Keyed responses must be `private, no-store`.
+- [R7] **(warning)** next.config missing CSP or HSTS.
+- [R8] **(warning)** a `cookies.set` call without `secure` (secure mandatory
+  in production; bearer cookies also need httpOnly + SameSite).
+- [R11] **(info)** robots.txt does not disallow `/api` and personal pages.
+- [R19] **(info)** no written crawler policy → when 68% of 600k requests
+  come from datacenter scrapers, nobody ever decided whether to block them.
+- Human (yes/no):
+  - **Keys protect endpoints, not pages.** A route that hands out a whole
+    dataset per page view (an A-Z index = an entire language edition) —
+    block it or paginate it? That decision must be written down.
+  - AI crawlers (ChatGPT, Claude, Meta…): allowed or denied? Denying = they
+    stop quoting your content; allowing = the corpus is taken for training.
+    State it in robots and the firewall.
+  - Crawler attribution: **an ASN is not an identity** (12-18: a 36× spike
+    "from Google LLC" was a scraper renting Google Cloud VMs — the verified
+    googlebot was 105 requests in that window). Attribute via Vercel's
+    verified botName, then reverse DNS (a real Google crawler always carries
+    a `*.googlebot.com` PTR), then single-IP concentration.
+  - What share of traffic comes from datacenter ASNs with rotating browser
+    user agents? Above 20%, add firewall rules.
+  - Proprietary licence / ToS copy (single words are not copyrightable — the
+    creative prose is; see the About page).
+
+## ⑤ Data Integrity and Build Output
+
+**Goal**: the same SQL behaves identically on a local file database and the
+remote protocol; the schema converges on its own; migrations are backward
+compatible; **the build output is exactly what the routes say it is**.
+
+- [R23] **(critical)** an `app/index/` route directory beside the root
+  `app/page.tsx` → both prerender to the same build-output file
+  (`.next/server/app/index.html`), last writer wins, and one route silently
+  serves the other's page (12-20: "/" served a whole dictionary page for
+  four days). Rename the route with a 308 redirect.
+- Human (static analysis is hard here — rely on tests):
+  - **Transaction argument shape** — libsql's `Transaction.execute` silently
+    drops its second `args` argument (the local driver accepts both forms,
+    Hrana does not → the classic "green locally, 404 in production";
+    normalise at the withTx choke point, recipe 12).
+  - Concurrency re-checks inside transactions; ensureSchema idempotent
+    self-migration.
+  - Schema changes are backward compatible: add first, remove in the next
+    release (old and new code run side by side during a deploy).
+  - Does every table have a retention policy and a cleanup job? Tables
+    storing e-mail/fingerprints need a privacy page and a deletion path.
+  - Dynamic route segments arrive **percent-encoded** (a literal Ä is
+    `%C3%84` on the wire) — normalisers must `decodeURIComponent` before
+    matching (caught by the e2e umlaut check, 12-20).
+- Rule of thumb: for any "works locally, broken remotely" database symptom,
+  check the transaction/batch argument shape first.
+
+## ⑥ Cost and Caching
+
+**Goal**: what every public request costs in "reads" is known, budgeted and
+guarded by tests. **Database read volume is the bill** (Turso bills every
+row a query *visits*, not the rows it returns).
+
+- [R15] **(warning)** a `page.tsx` that itself queries the database,
+  force-dynamic, and reads neither `cookies()` (owner visibility) nor
+  `searchParams` (query dependence) → no reason not to ISR.
+- [R17] **(warning)** a force-dynamic page that reads the database *through
+  an imported component* — the same mistake one import away (12-16: the old
+  auditor only looked at the page file itself while `/index` read ~70k rows
+  per view for a month without an alarm).
+- [R16] **(warning)** a data query inside the schema bootstrap with no
+  query-plan guard test in the repo → every cold start bills (12-16: ~10k
+  rows per start, paid by every route).
+- Human (yes/no):
+  - Does every public route have a "rows per request" number within budget?
+    **"no full scan" ≠ cheap** — an indexed search can still read ten
+    thousand rows. Guard test + measure `rows_read` on the real engine
+    (recipe 18).
+  - Was the cache duration costed? `rows/render × locales × 86400 ÷ N × 30
+    days ≤ 5% of the monthly quota`? (A homepage at 18k rows × 4 locales
+    every 5 minutes = 620M rows/month — a quarter of the quota.)
+  - In-process caches are a single-instance optimisation, **never a
+    cross-instance cache**? (Serverless: one copy per instance, wiped on
+    cold start.)
+  - Aggregates (COUNT / GROUP BY / leaderboards) are not computed per
+    request: merged into one scan, materialised, or placed inside ISR?
+  - Every OFFSET pagination has a cap?
+  - Any route handing out ≥ 100 records per page view must be ISR or gated?
+  - The sitemap and the homepage do not advertise database-heavy dynamic
+    pages (12-20: /popularity removed from the sitemap — a "daily" entry was
+    an invitation to crawl it around the clock)?
+  - Before adding a route: does its build-output filename collide with
+    another route's? (see R23.)
+
+## ⑦ Operations and Observability
+
+**Goal**: breakage is noticed; the person who notices has a one-page
+runbook; the fix deploys even during the outage.
+
+- [R18] **(info)** the list of environment names the code reads → check
+  each name on the platform (`platform_env_check.py`; values are never
+  looked at). A literal-compared switch (e.g. `TRUST_PROXY === "true"`)
+  unset = that protection silently off.
+- [R20] **(warning)** the repository has no quota/outage runbook (limits,
+  what 100% means — block or bill —, reset dates, recovery steps —
+  recipe 20).
+- [R21] **(info)** routes are rendered at build time from the database → a
+  database outage also blocks deploys; the runbook must include "redeploy
+  after unblocking".
+- Human (yes/no):
+  - Does every metered quota have 50% / 80% alerts, proven to reach a human?
+  - For every vendor: metering unit, monthly quota, reset date, behaviour at
+    100% (block or bill), whether overages need enabling? (The VENDORS table
+    in the runbook.)
+  - When the database dies: ISR pages keep serving stale? Dynamic pages
+    serve a degradation page instead of 500? Asserted by a test that makes
+    the database throw?
+  - If a nightly job skips one run, does anyone know within 24 hours
+    (`cron_runs` table / last-success / dead man's switch)? (12-16: the
+    coining cron answered 401 for 15 nights, unnoticed.)
+  - All 5xx go to one error sink; one external uptime probe exists?
+  - Traffic composition reviewed weekly (recipe 21); datacenter share of the
+    last 7 days < 20%?
+  - Daily backups to another storage provider; a restore drill each quarter
+    with row counts compared?
+
+## ⑧ Verification Guardrails
+
+**Goal**: security behaviour *and* cost behaviour are **asserted
+behaviour**, not promises.
+
+- [R2] **(critical)** secret patterns in tracked files (AKIA / sk- / JWT /
+  high-entropy assignments; placeholders exempt).
+- [R10] **(critical/warning)** `eval(`, `new Function(` (critical);
+  `dangerouslySetInnerHTML` (warning — manually verify sanitisation).
+- [R14] **(info)** git commit identity carries a real mailbox (switch to
+  noreply before any public push; rewriting after a push = history rewrite).
+- Human:
+  - One test per security behaviour (spoofed-XFF immunity, DNS-rebinding
+    block, private-field leak suite, keyless 401, fake-key 401, limiter 429)
+    and one query-plan guard per cost behaviour.
+  - **Pre-publish audit** (prepublish-audit: token-format greps + git
+    history check).
+  - CI = auditor + unit tests + cost guards + **a build that works without
+    the database** + a post-deploy smoke test; failure auto-rolls back.
+  - Does the test suite coexist with the rate-limit floors? Locally every
+    request shares one fingerprint and the limiter table persists across
+    runs — the suite must clear its `%-ip:%` rows at start (12-20), or the
+    floors 429 the suite.
+  - Smoke tests also assert canonical / hreflang / accessibility (axe);
+    dependencies have scheduled updates and `npm audit`.
+
+## ⑨ Execution Discipline
+
+**Goal**: the framework is actually executed, not merely present. The 12-14
+lesson: three weeks after the harness was built, a new site was started
+without anyone reading it.
+
+- Human (yes/no):
+  - Every repository has the pre-commit hook (`.githooks/pre-commit` +
+    `git config core.hooksPath .githooks`) so the auditor runs itself
+    before every commit? Re-set after a fresh clone.
+  - Human items are registered with an owner, a deadline and evidence;
+    overdue counts as failed. ("Remembering" is nothing.)
+  - After every incident, a rule + fixture is produced within 48 hours and
+    **replayed against the pre-fix commit** to prove the new rule would
+    have fired (replay recipe in the README).
+  - The agent never reads or prints any `.env*` file, never repeats
+    credentials in a reply, and every commit report quotes the auditor's
+    summary line.
+  - After changing the harness, was `python selftest.py` run (doclint +
+    negative fixtures)?
+
+---
+
+## Priority Quick Table
+
+Critical (R1 / R2 / R3 / R6 / R9 / R10-eval / R13 / R23) = must be zero
+before launch;
+Warnings (R5 / R7 / R8 / R10-innerHTML / R15 / R16 / R17 / R20 / R22) = fix
+or write down why they do not apply;
+Info (R4 / R11 / R12 / R14 / R18 / R19 / R21, plus the dynamic-page notes of
+R16 and R17) = schedule them; the human items are answered one by one.
+
+`audit.py`'s exit code only reflects the machine rules; every "human" item
+across the nine layers is invisible to it.
